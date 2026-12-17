@@ -1,10 +1,12 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useState, useEffect } from "react";
+import { Pressable, StyleSheet, Text, View, Animated, Easing } from "react-native";
 import type { TripsThemeColors } from "@/components/trips/TripCard";
 
 type Props = {
   colors: TripsThemeColors;
   title?: string;
   body?: string;
+  ctaLabel?: string;
   onExplore: () => void;
   onRestore?: () => void;
 };
@@ -13,24 +15,60 @@ export function TripsEmptyState({
   colors,
   title = "No trips planned yet",
   body = "Start exploring destinations to map out your next getaway.",
+  ctaLabel = "Explore destinations →",
   onExplore,
   onRestore,
 }: Props) {
+  const [pulseAnim] = useState(() => new Animated.Value(0));
+  const [entranceAnim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    Animated.timing(entranceAnim, {
+      toValue: 1,
+      duration: 500,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 1500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+      ])
+    ).start();
+  }, [pulseAnim, entranceAnim]);
+
   return (
-    <View
+    <Animated.View
       style={[
         styles.container,
         { backgroundColor: colors.surface, borderColor: colors.border },
+        { opacity: entranceAnim, transform: [{ translateY: entranceAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] },
       ]}
     >
-      <View
+      <Animated.View
         style={[
           styles.iconRing,
           { backgroundColor: colors.pale, borderColor: colors.border },
+          {
+            transform: [
+              { scale: pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) },
+            ],
+          },
         ]}
       >
         <Text style={[styles.icon, { color: colors.accent }]}>✦</Text>
-      </View>
+      </Animated.View>
       <Text style={[styles.title, { color: colors.ink }]}>{title}</Text>
       <Text style={[styles.body, { color: colors.muted }]}>{body}</Text>
       <View style={styles.actions}>
@@ -42,11 +80,12 @@ export function TripsEmptyState({
             styles.primaryButton,
             { backgroundColor: colors.accent, opacity: pressed ? 0.8 : 1 },
           ]}
+          hitSlop={{ top: 8, bottom: 8, left: 16, right: 16 }}
         >
           <Text
             style={[styles.primaryButtonText, { color: colors.background }]}
           >
-            Explore destinations →
+            {ctaLabel}
           </Text>
         </Pressable>
         {onRestore && (
@@ -62,6 +101,7 @@ export function TripsEmptyState({
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
+            hitSlop={{ top: 8, bottom: 8, left: 16, right: 16 }}
           >
             <Text style={[styles.secondaryButtonText, { color: colors.ink }]}>
               Restore sample trips
@@ -69,7 +109,7 @@ export function TripsEmptyState({
           </Pressable>
         )}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
