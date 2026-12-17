@@ -1,0 +1,6 @@
+﻿Name: Naman Agrawal
+College: IIIT Allahabad
+Roll number: IEC2026027
+Branch: ECE
+Year: 1st year
+GitHub Username: iec-bits
