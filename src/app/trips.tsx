@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
@@ -27,7 +27,9 @@ import { TripsEmptyState } from "@/components/trips/TripsEmptyState";
 import { TripForm } from "@/components/trips/TripForm";
 import { DeleteTripDialog } from "@/components/trips/DeleteTripDialog";
 import { useThemeMode } from "@/context/theme-mode";
+import { useSelectedDestination } from "@/features/destinations/selectedDestination";
 import { useTripStore } from "@/features/trips/tripStore";
+import { getDefaultFormData } from "@/features/trips/tripValidation";
 import type { TripFormData, TripWithStatus } from "@/types/trip";
 
 type FilterTab = "All" | "Upcoming" | "Ongoing" | "Completed";
@@ -92,11 +94,13 @@ const client = () => true;
 const server = () => false;
 
 export default function TripsScreen() {
-  useRouter();
+  const router = useRouter();
+  const { plan } = useLocalSearchParams<{ plan?: string | string[] }>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colorMode, toggleColorMode } = useThemeMode();
   const colors = theme[colorMode];
+  const selectedDestination = useSelectedDestination();
   const { trips, loading, createTrip, updateTrip, deleteTrip, refresh } = useTripStore();
 
   const [filter, setFilter] = useState<FilterTab>("All");
@@ -107,6 +111,7 @@ export default function TripsScreen() {
   const [showForm, setShowForm] = useState(false);
   const [editingTrip, setEditingTrip] = useState<TripWithStatus | null>(null);
   const [duplicateDraft, setDuplicateDraft] = useState<TripFormData | null>(null);
+  const [prefillDraft, setPrefillDraft] = useState<TripFormData | null>(null);
   const [deletingTrip, setDeletingTrip] = useState<TripWithStatus | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -184,6 +189,7 @@ export default function TripsScreen() {
     try {
       const created = await createTrip(data);
       setShowForm(false);
+      setPrefillDraft(null);
       showToast(`✓ "${created.title}" created`);
     } finally {
       setSubmitting(false);
@@ -216,15 +222,29 @@ export default function TripsScreen() {
     }
   };
 
-  const openCreateForm = () => {
+  const openCreateForm = useCallback(() => {
     setEditingTrip(null);
     setDuplicateDraft(null);
+    setPrefillDraft(
+      selectedDestination
+        ? { ...getDefaultFormData(), destination: selectedDestination }
+        : { ...getDefaultFormData() }
+    );
     setShowForm(true);
-  };
+  }, [selectedDestination]);
+
+  const planParam = Array.isArray(plan) ? plan[0] : plan;
+  useEffect(() => {
+    if (planParam === "1") {
+      openCreateForm();
+      router.setParams({ plan: "" });
+    }
+  }, [planParam, openCreateForm, router]);
 
   const openEditForm = (trip: TripDisplay) => {
     if ("budget" in trip) {
       setDuplicateDraft(null);
+      setPrefillDraft(null);
       setEditingTrip(trip);
       setShowForm(true);
       setSelectedTrip(null);
@@ -234,6 +254,7 @@ export default function TripsScreen() {
   const openDuplicateForm = (trip: TripDisplay) => {
     if ("budget" in trip) {
       setEditingTrip(null);
+      setPrefillDraft(null);
       setDuplicateDraft({
         title: `Copy of ${trip.title}`,
         destination: trip.destination,
@@ -562,6 +583,7 @@ export default function TripsScreen() {
             setShowForm(false);
             setEditingTrip(null);
             setDuplicateDraft(null);
+            setPrefillDraft(null);
           }
         }}
       >
@@ -592,7 +614,7 @@ export default function TripsScreen() {
                       travellers: String(editingTrip.travellers),
                       notes: editingTrip.notes || "",
                     }
-                  : duplicateDraft ?? undefined
+                  : duplicateDraft ?? prefillDraft ?? undefined
               }
               colors={colors}
               onSubmit={editingTrip ? handleEditTrip : handleCreateTrip}
@@ -601,6 +623,7 @@ export default function TripsScreen() {
                   setShowForm(false);
                   setEditingTrip(null);
                   setDuplicateDraft(null);
+                  setPrefillDraft(null);
                 }
               }}
               submitting={submitting}

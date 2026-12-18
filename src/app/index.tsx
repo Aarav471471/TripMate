@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { useRouter } from "expo-router";
 import {
+  ActivityIndicator,
   Keyboard,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ExternalLink } from "@/components/external-link";
 import { PlaceCard } from "@/components/places/PlaceCard";
 import { DestinationSearch } from "@/components/home/DestinationSearch";
 import { DestinationSuggestions } from "@/components/home/DestinationSuggestions";
@@ -20,11 +22,13 @@ import { RecentDestinations } from "@/components/home/RecentDestinations";
 import { RecentTrips } from "@/components/home/RecentTrips";
 import { SelectedDestination } from "@/components/home/SelectedDestination";
 import { homeTheme } from "@/components/home/theme";
+import { WeatherSection } from "@/components/weather/WeatherSection";
 import { mockDestinations, mockHomeTrips } from "@/data/mockDestinations";
 import { useThemeMode } from "@/context/theme-mode";
 import {
   clearRecentDestinations,
   clearSelectedDestination,
+  formatDestinationLocation,
   setSelectedDestination,
   useRecentDestinations,
   useSelectedDestination,
@@ -33,6 +37,9 @@ import {
   MIN_SEARCH_LENGTH,
   useDestinationSearch,
 } from "@/features/destinations/useDestinationSearch";
+import { filterPlacesByCategory } from "@/features/discovery/placeFilters";
+import { useNearbyPlaces } from "@/features/discovery/useNearbyPlaces";
+import { resolveNearbyPlace } from "@/features/places/placeRegistry";
 import type { Destination } from "@/types/destination";
 
 export default function HomeScreen() {
@@ -46,9 +53,32 @@ export default function HomeScreen() {
   const search = useDestinationSearch();
   const selectedDestination = useSelectedDestination();
   const recentDestinations = useRecentDestinations();
+  const nearby = useNearbyPlaces(selectedDestination);
   const [showSampleTrips, setShowSampleTrips] = useState(true);
 
   const isLiveSearchActive = search.trimmedQuery.length >= MIN_SEARCH_LENGTH;
+  const selectedLocationLabel = selectedDestination
+    ? formatDestinationLocation(selectedDestination)
+    : "";
+  const fullDestinationLabel = selectedDestination
+    ? selectedLocationLabel
+      ? `${selectedDestination.name}, ${selectedLocationLabel}`
+      : selectedDestination.name
+    : "";
+  const attractionMatches = filterPlacesByCategory(nearby.places, "Attractions");
+  const featuredLivePlaces = (
+    attractionMatches.length > 0 ? attractionMatches : nearby.places
+  )
+    .slice(0, 4)
+    .map((place) =>
+      resolveNearbyPlace(
+        place,
+        fullDestinationLabel,
+        selectedDestination?.name
+      )
+    );
+  const showingFallbackCategories =
+    attractionMatches.length === 0 && nearby.places.length > 0;
 
   const handleSelectDestination = (destination: Destination) => {
     setSelectedDestination(destination);
@@ -221,6 +251,7 @@ export default function HomeScreen() {
                 colors={colors}
                 onChange={handleChangeDestination}
                 onClear={handleClearDestination}
+                onExplore={() => router.push("/explore")}
               />
 
               <RecentDestinations
@@ -261,10 +292,16 @@ export default function HomeScreen() {
 
             <QuickAction
               title="Plan a Trip"
-              subtitle="Organize your next journey"
+              subtitle={
+                selectedDestination
+                  ? `Start trip to ${selectedDestination.name}`
+                  : "Organize your next journey"
+              }
               icon="✈"
               colors={colors}
-              onPress={() => router.push("/trips")}
+              onPress={() =>
+                router.push({ pathname: "/trips", params: { plan: "1" } })
+              }
             />
 
             <QuickAction
@@ -277,9 +314,156 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* Popular destinations */}
+        {/* Live weather and destination attractions, or sample default */}
 
-        {!isLiveSearchActive && (
+        {!isLiveSearchActive && selectedDestination ? (
+          <>
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text
+                  style={[
+                    styles.sectionTitle,
+                    { color: colors.ink, flex: 1 },
+                  ]}
+                >
+                  Weather in {selectedDestination.name}
+                </Text>
+              </View>
+
+              <WeatherSection
+                latitude={selectedDestination.latitude}
+                longitude={selectedDestination.longitude}
+                destinationName={fullDestinationLabel}
+              />
+            </View>
+
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text
+                  style={[
+                    styles.sectionTitle,
+                    { color: colors.ink, flex: 1 },
+                  ]}
+                >
+                  {showingFallbackCategories
+                    ? `Nearby in ${selectedDestination.name}`
+                    : `Popular attractions in ${selectedDestination.name}`}
+                </Text>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push("/explore")}
+                >
+                  <Text
+                    style={{ color: colors.accent, fontWeight: "700" }}
+                  >
+                    Explore {selectedDestination.name} →
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Text style={{ color: colors.muted }}>
+                {nearby.loading
+                  ? `Finding real places around ${selectedDestination.name}…`
+                  : nearby.error
+                    ? "Nearby attractions could not be loaded right now."
+                    : featuredLivePlaces.length > 0
+                      ? showingFallbackCategories
+                        ? `${featuredLivePlaces.length} nearby places · explore all ${nearby.places.length} results`
+                        : `${featuredLivePlaces.length} nearby attractions · ${nearby.places.length} total places found`
+                      : `No nearby places found within 3 km of ${selectedDestination.name}.`}
+              </Text>
+
+              {nearby.loading ? (
+                <View
+                  style={[
+                    styles.stateCard,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <ActivityIndicator color={colors.accent} />
+                  <Text style={{ color: colors.muted, fontSize: 14 }}>
+                    Loading nearby attractions from OpenStreetMap…
+                  </Text>
+                </View>
+              ) : nearby.error ? (
+                <View
+                  style={[
+                    styles.stateCard,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={{ color: colors.ink, fontSize: 14, flex: 1 }}>
+                    {nearby.error}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={nearby.retry}
+                    style={[styles.smallButton, { backgroundColor: colors.accent }]}
+                  >
+                    <Text style={{ color: colors.background, fontWeight: "700", fontSize: 13 }}>
+                      Retry
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : featuredLivePlaces.length === 0 ? (
+                <View
+                  style={[
+                    styles.stateCard,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={{ color: colors.muted, fontSize: 14, flex: 1 }}>
+                    Try exploring all categories or selecting a nearby city.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push("/explore")}
+                    style={[styles.smallButton, { backgroundColor: colors.pale }]}
+                  >
+                    <Text style={{ color: colors.accent, fontWeight: "700", fontSize: 13 }}>
+                      Open Explore →
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.cardGrid}>
+                    {featuredLivePlaces.map((place, index) => (
+                      <PlaceCard
+                        key={place.id}
+                        place={place}
+                        colors={colors}
+                        width={cardWidth}
+                        index={index}
+                        onOpen={(id) =>
+                          router.push({
+                            pathname: "/place/[id]",
+                            params: { id, from: "home" },
+                          })
+                        }
+                      />
+                    ))}
+                  </View>
+                  <View style={styles.attributionRow}>
+                    <Text style={{ color: colors.muted, fontSize: 12 }}>
+                      Places data ©{" "}
+                    </Text>
+                    <ExternalLink
+                      href="https://www.openstreetmap.org/copyright"
+                      style={{ color: colors.accent, fontSize: 12 }}
+                    >
+                      OpenStreetMap contributors
+                    </ExternalLink>
+                    <Text style={{ color: colors.muted, fontSize: 12 }}>
+                      {" "}(ODbL)
+                    </Text>
+                  </View>
+                </>
+              )}
+            </View>
+          </>
+        ) : !isLiveSearchActive ? (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text
@@ -304,7 +488,7 @@ export default function HomeScreen() {
             </View>
 
             <Text style={{ color: colors.muted }}>
-              {mockDestinations.length} sample destinations to discover
+              Search for a destination above to unlock live weather & nearby places, or browse {mockDestinations.length} sample highlights
             </Text>
 
             <View style={styles.cardGrid}>
@@ -318,14 +502,14 @@ export default function HomeScreen() {
                   onOpen={(id) =>
                     router.push({
                       pathname: "/place/[id]",
-                      params: { id },
+                      params: { id, from: "home" },
                     })
                   }
                 />
               ))}
             </View>
           </View>
-        )}
+        ) : null}
 
         {/* Recent trips */}
 
@@ -375,7 +559,9 @@ export default function HomeScreen() {
           <RecentTrips
             trips={showSampleTrips ? mockHomeTrips : []}
             colors={colors}
-            onPlan={() => router.push("/trips")}
+            onPlan={() =>
+              router.push({ pathname: "/trips", params: { plan: "1" } })
+            }
           />
         </View>
 
@@ -387,7 +573,9 @@ export default function HomeScreen() {
             paddingVertical: 20,
           }}
         >
-          TripMate · Preview with sample destinations and trips
+          {selectedDestination
+            ? `TripMate · Live discovery for ${selectedDestination.name}`
+            : "TripMate · Search a destination for live weather and nearby places"}
         </Text>
 
       </View>
@@ -478,5 +666,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
+  },
+  stateCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 18,
+    flexWrap: "wrap",
+  },
+  attributionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
   },
 });

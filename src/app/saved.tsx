@@ -12,8 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SavedPlaceCard } from "@/components/saved/SavedPlaceCard";
 import { useThemeMode } from "@/context/theme-mode";
-import { mockPlaces } from "@/features/places/mockPlaces";
-import { removeSavedPlace, useSavedPlaceIds } from "@/features/places/savedPlaces";
+import { removeSavedPlace, useSavedPlaces } from "@/features/places/savedPlaces";
 
 const theme = {
   light: {
@@ -43,11 +42,10 @@ export default function SavedScreen() {
   const { width } = useWindowDimensions();
   const threeColumns = width >= 1120;
   const cardWidth = threeColumns ? "31.8%" : width >= 760 ? "48.5%" : "100%";
-  const savedIds = useSavedPlaceIds();
-  const places = mockPlaces.filter((place) => savedIds.has(place.id));
+  const places = useSavedPlaces();
 
   function openPlace(id: string) {
-    router.push({ pathname: "/place/[id]", params: { id } });
+    router.push({ pathname: "/place/[id]", params: { id, from: "saved" } });
   }
 
   return (

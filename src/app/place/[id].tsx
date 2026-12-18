@@ -11,30 +11,92 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ExternalLink } from "@/components/external-link";
 import { PlaceNotFound } from "@/components/place/PlaceNotFound";
 import { useThemeMode } from "@/context/theme-mode";
-import { mockPlaces } from "@/features/places/mockPlaces";
+import {
+  formatStraightLineDistance,
+  getCategorySymbol,
+} from "@/features/places/placeRegistry";
 import { placeTheme } from "@/features/places/placeTheme";
-import { toggleSavedPlace, useIsPlaceSaved } from "@/features/places/savedPlaces";
+import {
+  getSavedOrKnownPlace,
+  toggleSavedPlace,
+  useIsPlaceSaved,
+} from "@/features/places/savedPlaces";
+
+type HttpUrl = `http://${string}` | `https://${string}`;
+
+function toHttpUrl(url: string | undefined): HttpUrl | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (/^https:\/\//i.test(trimmed)) {
+    return `https://${trimmed.slice(8)}`;
+  }
+  if (/^http:\/\//i.test(trimmed)) {
+    return `http://${trimmed.slice(7)}`;
+  }
+  return null;
+}
 
 export default function PlaceDetailsScreen() {
-  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const { id, from } = useLocalSearchParams<{
+    id?: string | string[];
+    from?: string | string[];
+  }>();
   const placeId = Array.isArray(id) ? id[0] : id;
-  const place = mockPlaces.find((item) => item.id === placeId);
+  const originTab = Array.isArray(from) ? from[0] : from;
+  const place = placeId ? getSavedOrKnownPlace(placeId) : undefined;
 
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colorMode, toggleColorMode } = useThemeMode();
   const colors = placeTheme[colorMode];
   const saved = useIsPlaceSaved(place?.id);
-  // The screen is reused when the ID changes, so keep the failure tied to the place.
   const [failedImageId, setFailedImageId] = useState<string | null>(null);
   const imageError = place != null && failedImageId === place.id;
+  const showImage = place?.image != null && !imageError;
 
-  // Tabs have no stack to pop, so router.back() would land on the first tab.
+  // Tabs have no stack to pop, so navigate explicitly back to the origin tab.
   const handleBack = () => {
-    router.navigate("/explore");
+    if (originTab === "home") {
+      router.navigate("/");
+    } else if (originTab === "saved") {
+      router.navigate("/saved");
+    } else {
+      router.navigate("/explore");
+    }
   };
+
+  const detailItems = place
+    ? [
+        { label: "Category", value: place.category },
+        {
+          label: place.address ? "Address" : "Location",
+          value: place.address ?? place.location,
+        },
+        ...(place.distanceMeters !== undefined
+          ? [
+              {
+                label: "Distance",
+                value: formatStraightLineDistance(place.distanceMeters),
+              },
+            ]
+          : []),
+        ...(place.openingHours
+          ? [{ label: "Opening hours", value: place.openingHours }]
+          : []),
+        ...(place.phone ? [{ label: "Phone", value: place.phone }] : []),
+        ...(place.latitude !== undefined && place.longitude !== undefined
+          ? [
+              {
+                label: "Coordinates",
+                value: `${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`,
+              },
+            ]
+          : []),
+      ]
+    : [];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -50,7 +112,7 @@ export default function PlaceDetailsScreen() {
         <View style={styles.topBar}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to Explore"
+            accessibilityLabel="Back"
             onPress={handleBack}
             style={({ pressed }) => [
               styles.backButton,
@@ -94,13 +156,13 @@ export default function PlaceDetailsScreen() {
               style={[
                 styles.heroImageWrap,
                 {
-                  height: width >= 760 ? 360 : 250,
+                  height: width >= 760 ? 320 : 220,
                   backgroundColor: colors.pale,
                   borderColor: colors.border,
                 },
               ]}
             >
-              {!imageError ? (
+              {showImage ? (
                 <Image
                   source={place.image}
                   style={StyleSheet.absoluteFill}
@@ -111,10 +173,13 @@ export default function PlaceDetailsScreen() {
               ) : (
                 <View style={styles.placeholder}>
                   <Text style={[styles.placeholderIcon, { color: colors.accent }]}>
-                    ✳
+                    {getCategorySymbol(place.category)}
                   </Text>
-                  <Text style={[styles.placeholderText, { color: colors.muted }]}>
+                  <Text style={[styles.placeholderText, { color: colors.ink }]}>
                     {place.name}
+                  </Text>
+                  <Text style={[styles.placeholderSub, { color: colors.muted }]}>
+                    {place.category} · No photo available
                   </Text>
                 </View>
               )}
@@ -144,7 +209,7 @@ export default function PlaceDetailsScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={saved ? "Unsave place" : "Save place"}
                 accessibilityState={{ selected: saved }}
-                onPress={() => toggleSavedPlace(place.id)}
+                onPress={() => toggleSavedPlace(place.id, place)}
                 style={({ pressed }) => [
                   styles.saveButton,
                   {
@@ -165,19 +230,21 @@ export default function PlaceDetailsScreen() {
               </Pressable>
             </View>
 
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.sectionLabel, { color: colors.accent }]}>
-                ABOUT
-              </Text>
-              <Text style={[styles.description, { color: colors.ink }]}>
-                {place.description}
-              </Text>
-            </View>
+            {place.description && (
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.sectionLabel, { color: colors.accent }]}>
+                  ABOUT
+                </Text>
+                <Text style={[styles.description, { color: colors.ink }]}>
+                  {place.description}
+                </Text>
+              </View>
+            )}
 
             <View
               style={[
@@ -189,34 +256,71 @@ export default function PlaceDetailsScreen() {
                 DETAILS
               </Text>
               <View style={styles.metaGrid}>
-                <View
-                  style={[
-                    styles.metaItem,
-                    { backgroundColor: colors.background, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={[styles.metaLabel, { color: colors.muted }]}>
-                    Category
-                  </Text>
-                  <Text style={[styles.metaValue, { color: colors.ink }]}>
-                    {place.category}
-                  </Text>
-                </View>
+                {detailItems.map((item) => (
+                  <View
+                    key={item.label}
+                    style={[
+                      styles.metaItem,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.metaLabel, { color: colors.muted }]}>
+                      {item.label}
+                    </Text>
+                    <Text style={[styles.metaValue, { color: colors.ink }]}>
+                      {item.value}
+                    </Text>
+                  </View>
+                ))}
 
-                <View
-                  style={[
-                    styles.metaItem,
-                    { backgroundColor: colors.background, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={[styles.metaLabel, { color: colors.muted }]}>
-                    Location
-                  </Text>
-                  <Text style={[styles.metaValue, { color: colors.ink }]}>
-                    {place.location}
-                  </Text>
-                </View>
+                {place.website && (
+                  <View
+                    style={[
+                      styles.metaItem,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.metaLabel, { color: colors.muted }]}>
+                      Website
+                    </Text>
+                    {(() => {
+                      const safeUrl = toHttpUrl(place.website);
+                      return safeUrl ? (
+                        <ExternalLink
+                          href={safeUrl}
+                          style={[styles.metaValue, { color: colors.accent }]}
+                        >
+                          {safeUrl}
+                        </ExternalLink>
+                      ) : (
+                        <Text style={[styles.metaValue, { color: colors.ink }]}>
+                          {place.website}
+                        </Text>
+                      );
+                    })()}
+                  </View>
+                )}
               </View>
+
+              {place.isLiveOsm && (
+                <View style={styles.attributionRow}>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>
+                    Source: OpenStreetMap ©{" "}
+                  </Text>
+                  <ExternalLink
+                    href="https://www.openstreetmap.org/copyright"
+                    style={{ color: colors.accent, fontSize: 12 }}
+                  >
+                    OpenStreetMap contributors
+                  </ExternalLink>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -273,12 +377,18 @@ const styles = StyleSheet.create({
   placeholder: {
     alignItems: "center",
     gap: 8,
+    paddingHorizontal: 20,
   },
   placeholderIcon: {
-    fontSize: 28,
+    fontSize: 36,
   },
   placeholderText: {
-    fontSize: 14,
+    fontSize: 17,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  placeholderSub: {
+    fontSize: 13,
     fontWeight: "600",
   },
   headerRow: {
@@ -349,7 +459,7 @@ const styles = StyleSheet.create({
   },
   metaItem: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 180,
     borderWidth: 1,
     borderRadius: 14,
     padding: 14,
@@ -362,5 +472,11 @@ const styles = StyleSheet.create({
   metaValue: {
     fontSize: 15,
     fontWeight: "700",
+  },
+  attributionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    marginTop: 6,
   },
 });

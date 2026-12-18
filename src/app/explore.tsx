@@ -6,9 +6,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentRef,
 } from "react";
 import {
+  ActivityIndicator,
   Animated,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -20,20 +23,40 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ExternalLink } from "@/components/external-link";
+import { DestinationSearch } from "@/components/home/DestinationSearch";
+import { DestinationSuggestions } from "@/components/home/DestinationSuggestions";
+import { RecentDestinations } from "@/components/home/RecentDestinations";
+import { homeTheme } from "@/components/home/theme";
 import { PlaceCard } from "@/components/places/PlaceCard";
+import { CompactWeatherBar } from "@/components/weather/CompactWeatherBar";
 import { useThemeMode } from "@/context/theme-mode";
 import {
-  categories,
-  mockPlaces,
-  type Place,
-} from "@/features/places/mockPlaces";
+  clearRecentDestinations,
+  clearSelectedDestination,
+  formatDestinationLocation,
+  setSelectedDestination,
+  useRecentDestinations,
+  useSelectedDestination,
+} from "@/features/destinations/selectedDestination";
+import {
+  MIN_SEARCH_LENGTH,
+  useDestinationSearch,
+} from "@/features/destinations/useDestinationSearch";
+import {
+  clearPlaceFilters,
+  filterPlaces,
+} from "@/features/discovery/placeFilters";
+import { useNearbyPlaces } from "@/features/discovery/useNearbyPlaces";
+import { categories, mockPlaces } from "@/features/places/mockPlaces";
+import { resolveNearbyPlace } from "@/features/places/placeRegistry";
 import {
   placeTheme,
   type PlaceThemeColors,
 } from "@/features/places/placeTheme";
+import type { Destination } from "@/types/destination";
 
 type Category = (typeof categories)[number];
-type Status = "loading" | "ready" | "error";
 type Colors = PlaceThemeColors;
 const subscribe = () => () => {};
 const client = () => true;
@@ -42,21 +65,27 @@ const server = () => false;
 function PlacesState({
   kind,
   colors,
+  titleOverride,
+  bodyOverride,
+  actionLabel,
   onRetry,
 }: {
   kind: "loading" | "empty" | "error";
   colors: Colors;
+  titleOverride?: string;
+  bodyOverride?: string;
+  actionLabel?: string;
   onRetry?: () => void;
 }) {
   const copy = {
-    loading: ["Finding places for you", "Getting everything ready to explore."],
+    loading: ["Finding real places", "Loading nearby places from OpenStreetMap."],
     empty: [
-      "No places found",
-      "Try another name or category. There is more to discover.",
+      "No matching places",
+      "Try another name or category. Filters run locally on retrieved results.",
     ],
     error: [
       "Places are unavailable",
-      "We could not load places. Please try again.",
+      "We could not load nearby places. Please try again.",
     ],
   }[kind];
   return (
@@ -66,11 +95,23 @@ function PlacesState({
         { backgroundColor: colors.surface, borderColor: colors.border },
       ]}
     >
-      <Text style={[styles.stateIcon, { color: colors.accent }]}>
-        {kind === "loading" ? "◌" : kind === "error" ? "!" : "✳"}
+      {kind === "loading" ? (
+        <ActivityIndicator
+          size="large"
+          color={colors.accent}
+          style={{ marginBottom: 12 }}
+        />
+      ) : (
+        <Text style={[styles.stateIcon, { color: colors.accent }]}>
+          {kind === "error" ? "!" : "✳"}
+        </Text>
+      )}
+      <Text style={[styles.stateTitle, { color: colors.ink }]}>
+        {titleOverride ?? copy[0]}
       </Text>
-      <Text style={[styles.stateTitle, { color: colors.ink }]}>{copy[0]}</Text>
-      <Text style={[styles.stateBody, { color: colors.muted }]}>{copy[1]}</Text>
+      <Text style={[styles.stateBody, { color: colors.muted }]}>
+        {bodyOverride ?? copy[1]}
+      </Text>
       {onRetry && (
         <Pressable
           accessibilityRole="button"
@@ -78,7 +119,7 @@ function PlacesState({
           style={[styles.stateButton, { backgroundColor: colors.accent }]}
         >
           <Text style={[styles.stateButtonText, { color: colors.background }]}>
-            {kind === "error" ? "Try again" : "Show all places"}
+            {actionLabel ?? (kind === "error" ? "Try again" : "Clear filters")}
           </Text>
         </Pressable>
       )}
@@ -91,13 +132,21 @@ export default function ExploreScreen() {
   const { width } = useWindowDimensions();
   const { colorMode, toggleColorMode } = useThemeMode();
   const colors = placeTheme[colorMode];
+  const homeColors = homeTheme[colorMode];
+
+  const selectedDestination = useSelectedDestination();
+  const recentDestinations = useRecentDestinations();
+  const destSearch = useDestinationSearch();
+  const destInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const [editingDestination, setEditingDestination] = useState(false);
+
+  const nearby = useNearbyPlaces(selectedDestination);
+
   const [category, setCategory] = useState<Category>("All");
   const [hoveredCategory, setHoveredCategory] = useState<Category | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [modeHovered, setModeHovered] = useState(false);
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<Status>("loading");
-  const [places, setPlaces] = useState<Place[]>([]);
   const [intro] = useState(() => new Animated.Value(0));
   const [heroHover] = useState(() => new Animated.Value(0));
   const [heroHovered, setHeroHovered] = useState(false);
@@ -108,44 +157,65 @@ export default function ExploreScreen() {
   const cardWidth: `${number}%` =
     width >= 1120 ? "31.8%" : isWide ? "48.5%" : "100%";
 
-  const loadPlaces = () => {
-    setStatus("loading");
-    try {
-      setPlaces(mockPlaces);
-      setStatus("ready");
-    } catch {
-      setStatus("error");
-    }
-  };
   useEffect(() => {
-    const timer = setTimeout(loadPlaces, 350);
     Animated.timing(intro, {
       toValue: 1,
       duration: 650,
       useNativeDriver: Platform.OS !== "web",
     }).start();
-    return () => clearTimeout(timer);
   }, [intro]);
 
-  const filtered = useMemo(
+  const handleSelectDestination = (destination: Destination) => {
+    const defaults = clearPlaceFilters();
+    setSelectedDestination(destination);
+    setCategory(defaults.category ?? "All");
+    setQuery(defaults.searchQuery);
+    setEditingDestination(false);
+    destSearch.clear();
+    Keyboard.dismiss();
+  };
+
+  const handleClearDestination = () => {
+    const defaults = clearPlaceFilters();
+    clearSelectedDestination();
+    setCategory(defaults.category ?? "All");
+    setQuery(defaults.searchQuery);
+    setEditingDestination(true);
+  };
+
+  const destinationLocation = selectedDestination
+    ? formatDestinationLocation(selectedDestination)
+    : "";
+  const fullDestinationLabel = selectedDestination
+    ? destinationLocation
+      ? `${selectedDestination.name}, ${destinationLocation}`
+      : selectedDestination.name
+    : "";
+
+  const filteredResult = useMemo(
     () =>
-      places.filter(
-        (place) =>
-          (category === "All" || place.category === category) &&
-          place.name.toLowerCase().includes(query.trim().toLowerCase()),
-      ),
-    [places, category, query],
+      filterPlaces(nearby.places, {
+        category,
+        searchQuery: query,
+      }),
+    [nearby.places, category, query],
   );
+
+  const hasActiveFilters = category !== "All" || query.trim().length > 0;
+
   const openPlace = (id: string) => {
     router.push({
       pathname: "/place/[id]",
-      params: { id },
+      params: { id, from: "explore" },
     });
   };
+
   const reset = () => {
-    setQuery("");
-    setCategory("All");
+    const defaults = clearPlaceFilters();
+    setQuery(defaults.searchQuery);
+    setCategory(defaults.category ?? "All");
   };
+
   const animateHero = (toValue: number) =>
     Animated.spring(heroHover, {
       toValue,
@@ -156,6 +226,9 @@ export default function ExploreScreen() {
 
   if (!hydrated)
     return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+
+  const showDestinationPicker = !selectedDestination || editingDestination;
+  const isDestQueryActive = destSearch.trimmedQuery.length >= MIN_SEARCH_LENGTH;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -199,6 +272,7 @@ export default function ExploreScreen() {
             </Text>
           </Pressable>
         </View>
+
         <Animated.View
           style={{
             opacity: intro,
@@ -214,15 +288,141 @@ export default function ExploreScreen() {
         >
           <View style={styles.headingWrap}>
             <Text style={[styles.eyebrow, { color: colors.accent }]}>
-              YOUR NEXT DISCOVERY STARTS HERE
+              {selectedDestination
+                ? `EXPLORING ${selectedDestination.name.toUpperCase()}`
+                : "YOUR NEXT DISCOVERY STARTS HERE"}
             </Text>
             <Text style={[styles.heading, { color: colors.ink }]}>
-              Explore Places<Text style={{ color: colors.accent }}>.</Text>
+              {selectedDestination
+                ? selectedDestination.name
+                : "Explore Places"}
+              <Text style={{ color: colors.accent }}>.</Text>
             </Text>
             <Text style={[styles.subtitle, { color: colors.muted }]}>
-              Find the little places that make a journey unforgettable.
+              {selectedDestination
+                ? fullDestinationLabel ||
+                  "Real nearby places from OpenStreetMap within 3 km."
+                : "Choose a destination to discover real restaurants, cafes, hotels, parks, museums and attractions."}
             </Text>
           </View>
+
+          {/* Destination selection / switcher bar (separate from place search) */}
+          <View
+            style={[
+              styles.destinationPanel,
+              {
+                backgroundColor: colors.pale,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            {selectedDestination ? (
+              <View style={styles.selectedBar}>
+                <View style={{ flex: 1, minWidth: 180 }}>
+                  <Text style={[styles.destLabel, { color: colors.accent }]}>
+                    ACTIVE DESTINATION
+                  </Text>
+                  <Text style={[styles.destTitle, { color: colors.ink }]}>
+                    {fullDestinationLabel}
+                  </Text>
+                </View>
+
+                <View style={styles.destActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setEditingDestination((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setTimeout(() => destInputRef.current?.focus(), 50);
+                        } else {
+                          destSearch.clear();
+                        }
+                        return next;
+                      });
+                    }}
+                    style={[
+                      styles.destBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.destBtnText, { color: colors.accent }]}>
+                      {editingDestination ? "Done" : "Change destination"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleClearDestination}
+                    style={[
+                      styles.destBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.destBtnText, { color: colors.muted }]}>
+                      Clear
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={{ gap: 4 }}>
+                <Text style={[styles.destLabel, { color: colors.accent }]}>
+                  SELECT A DESTINATION
+                </Text>
+                <Text style={[styles.destPrompt, { color: colors.ink }]}>
+                  Search a city or town to explore nearby places and weather.
+                </Text>
+              </View>
+            )}
+
+            {showDestinationPicker && (
+              <View style={{ gap: 12 }}>
+                <DestinationSearch
+                  query={destSearch.query}
+                  onChangeQuery={destSearch.setQuery}
+                  onClear={destSearch.clear}
+                  loading={destSearch.loading}
+                  showMinLengthHint={destSearch.status === "too-short"}
+                  colors={homeColors}
+                  inputRef={destInputRef}
+                />
+
+                <DestinationSuggestions
+                  status={destSearch.status}
+                  trimmedQuery={destSearch.trimmedQuery}
+                  results={destSearch.results}
+                  error={destSearch.error}
+                  colors={homeColors}
+                  isDark={colorMode === "dark"}
+                  onSelect={handleSelectDestination}
+                  onRetry={destSearch.retry}
+                  onClear={destSearch.clear}
+                />
+
+                {!isDestQueryActive && recentDestinations.length > 0 && (
+                  <RecentDestinations
+                    destinations={recentDestinations}
+                    selectedId={selectedDestination?.id}
+                    colors={homeColors}
+                    onSelect={handleSelectDestination}
+                    onClear={clearRecentDestinations}
+                  />
+                )}
+              </View>
+            )}
+          </View>
+
+          {selectedDestination ? (
+            <View style={{ marginBottom: 20 }}>
+              <CompactWeatherBar
+                latitude={selectedDestination.latitude}
+                longitude={selectedDestination.longitude}
+                destinationName={selectedDestination.name}
+              />
+            </View>
+          ) : null}
+
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Explore attractions"
@@ -270,10 +470,14 @@ export default function ExploreScreen() {
             <View style={styles.heroContent}>
               <Text style={styles.heroLabel}>✦ GO SOMEWHERE NEW</Text>
               <Text style={styles.heroTitle}>
-                Every great trip starts with curiosity.
+                {selectedDestination
+                  ? `Discover ${selectedDestination.name} around you.`
+                  : "Every great trip starts with curiosity."}
               </Text>
               <Text style={styles.heroDescription}>
-                A collection of places to make your own.
+                {selectedDestination
+                  ? "Filter attractions, cafes, restaurants, hotels, parks, and museums sorted by distance."
+                  : "Search a destination above to unlock live nearby places."}
               </Text>
               <Animated.View
                 style={[
@@ -295,6 +499,7 @@ export default function ExploreScreen() {
             </View>
           </Pressable>
         </Animated.View>
+
         <View
           style={styles.sectionHeader}
           onLayout={(event) => {
@@ -303,16 +508,36 @@ export default function ExploreScreen() {
         >
           <View>
             <Text style={[styles.sectionEyebrow, { color: colors.accent }]}>
-              MADE FOR EXPLORING
+              {selectedDestination
+                ? `NEAR ${selectedDestination.name.toUpperCase()}`
+                : "MADE FOR EXPLORING"}
             </Text>
             <Text style={[styles.sectionTitle, { color: colors.ink }]}>
               Find your place
             </Text>
           </View>
-          <Text style={[styles.count, { color: colors.muted }]}>
-            {status === "ready" ? `${filtered.length} places` : ""}
-          </Text>
+          <View style={styles.countWrap}>
+            {selectedDestination && !nearby.loading && !nearby.error && (
+              <Text style={[styles.count, { color: colors.muted }]}>
+                {hasActiveFilters
+                  ? `${filteredResult.count} of ${nearby.places.length} places`
+                  : `${filteredResult.count} places`}
+              </Text>
+            )}
+            {selectedDestination && hasActiveFilters && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={reset}
+                style={[styles.clearFilterBtn, { backgroundColor: colors.pale }]}
+              >
+                <Text style={[styles.clearFilterText, { color: colors.accent }]}>
+                  Clear filters
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
+
         <View
           style={[
             styles.search,
@@ -325,20 +550,25 @@ export default function ExploreScreen() {
         >
           <Text style={[styles.searchIcon, { color: colors.accent }]}>⌕</Text>
           <TextInput
-            accessibilityLabel="Search places"
-            placeholder="Search places..."
+            accessibilityLabel="Search nearby places"
+            placeholder={
+              selectedDestination
+                ? `Search nearby places in ${selectedDestination.name}...`
+                : "Select a destination first to search places..."
+            }
             placeholderTextColor={colors.muted}
             value={query}
             onChangeText={setQuery}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
+            editable={Boolean(selectedDestination)}
             returnKeyType="search"
             style={[styles.searchInput, { color: colors.ink }]}
           />
           {query.length > 0 && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear search"
+              accessibilityLabel="Clear place search"
               onPress={() => setQuery("")}
               hitSlop={12}
             >
@@ -346,6 +576,7 @@ export default function ExploreScreen() {
             </Pressable>
           )}
         </View>
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -392,18 +623,58 @@ export default function ExploreScreen() {
             </Pressable>
           ))}
         </ScrollView>
-        {status === "loading" ? (
+
+        {!selectedDestination ? (
+          <PlacesState
+            kind="empty"
+            colors={colors}
+            titleOverride="No destination selected"
+            bodyOverride="Search and select a destination above (like Manali, Jaipur, or Paris) to discover real nearby places."
+            actionLabel="Search destination"
+            onRetry={() => {
+              setEditingDestination(true);
+              scrollRef.current?.scrollTo({ y: 0, animated: true });
+              setTimeout(() => destInputRef.current?.focus(), 150);
+            }}
+          />
+        ) : nearby.loading ? (
           <PlacesState kind="loading" colors={colors} />
-        ) : status === "error" ? (
-          <PlacesState kind="error" colors={colors} onRetry={loadPlaces} />
-        ) : filtered.length === 0 ? (
-          <PlacesState kind="empty" colors={colors} onRetry={reset} />
+        ) : nearby.error ? (
+          <PlacesState
+            kind="error"
+            colors={colors}
+            bodyOverride={nearby.error}
+            onRetry={nearby.retry}
+          />
+        ) : nearby.places.length === 0 ? (
+          <PlacesState
+            kind="empty"
+            colors={colors}
+            titleOverride={`No places found near ${selectedDestination.name}`}
+            bodyOverride="OpenStreetMap returned no matching places within 3 km. Try switching to another nearby city."
+            actionLabel="Change destination"
+            onRetry={() => {
+              setEditingDestination(true);
+              scrollRef.current?.scrollTo({ y: 0, animated: true });
+              setTimeout(() => destInputRef.current?.focus(), 150);
+            }}
+          />
+        ) : filteredResult.count === 0 ? (
+          <PlacesState
+            kind="empty"
+            colors={colors}
+            onRetry={reset}
+          />
         ) : (
           <View style={styles.grid}>
-            {filtered.map((place, index) => (
+            {filteredResult.places.map((place, index) => (
               <PlaceCard
                 key={place.id}
-                place={place}
+                place={resolveNearbyPlace(
+                  place,
+                  fullDestinationLabel,
+                  selectedDestination.name,
+                )}
                 index={index}
                 colors={colors}
                 width={cardWidth}
@@ -412,9 +683,27 @@ export default function ExploreScreen() {
             ))}
           </View>
         )}
-        <Text style={[styles.footer, { color: colors.muted }]}>
-          Discover your kind of place. ✳
-        </Text>
+
+        <View style={styles.attributionFooter}>
+          <Text style={[styles.footerText, { color: colors.muted }]}>
+            Places data ©{" "}
+          </Text>
+          <ExternalLink
+            href="https://www.openstreetmap.org/copyright"
+            style={{ color: colors.accent, fontSize: 12 }}
+          >
+            OpenStreetMap contributors
+          </ExternalLink>
+          <Text style={[styles.footerText, { color: colors.muted }]}>
+            {" "}(ODbL) · Weather by{" "}
+          </Text>
+          <ExternalLink
+            href="https://open-meteo.com/"
+            style={{ color: colors.accent, fontSize: 12 }}
+          >
+            Open-Meteo
+          </ExternalLink>
+        </View>
       </ScrollView>
     </View>
   );
@@ -432,7 +721,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    marginBottom: 48,
+    marginBottom: 40,
   },
   brand: {
     fontSize: 12,
@@ -449,7 +738,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
-  headingWrap: { marginBottom: 27 },
+  headingWrap: { marginBottom: 20 },
   eyebrow: {
     fontSize: 11,
     fontWeight: "800",
@@ -463,8 +752,51 @@ const styles = StyleSheet.create({
     letterSpacing: -2,
   },
   subtitle: { fontSize: 16, lineHeight: 25, marginTop: 5 },
+  destinationPanel: {
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 16,
+    gap: 14,
+    marginBottom: 16,
+  },
+  selectedBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  destLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+    marginBottom: 2,
+  },
+  destTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  destPrompt: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  destActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  destBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  destBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
   hero: {
-    height: 270,
+    height: 240,
     borderRadius: 22,
     overflow: "hidden",
     justifyContent: "flex-end",
@@ -481,8 +813,8 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     color: "#FFFFFF",
-    fontSize: 35,
-    lineHeight: 41,
+    fontSize: 32,
+    lineHeight: 38,
     fontWeight: "800",
     letterSpacing: -1,
   },
@@ -497,12 +829,13 @@ const styles = StyleSheet.create({
   },
   heroCtaText: { color: "#18302E", fontSize: 12, fontWeight: "800" },
   sectionHeader: {
-    marginTop: 51,
-    marginBottom: 22,
+    marginTop: 42,
+    marginBottom: 18,
     flexDirection: "row",
     alignItems: "flex-end",
     justifyContent: "space-between",
-    gap: 8,
+    flexWrap: "wrap",
+    gap: 10,
   },
   sectionEyebrow: {
     fontSize: 11,
@@ -516,7 +849,19 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: -1,
   },
-  count: { fontSize: 12, paddingBottom: 5 },
+  countWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingBottom: 4,
+  },
+  count: { fontSize: 12, fontWeight: "700" },
+  clearFilterBtn: {
+    borderRadius: 100,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  clearFilterText: { fontSize: 12, fontWeight: "700" },
   search: {
     height: 54,
     borderRadius: 13,
@@ -555,8 +900,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   stateIcon: { fontSize: 34, marginBottom: 8 },
-  stateTitle: { fontSize: 23, fontWeight: "800" },
-  stateBody: { fontSize: 14, textAlign: "center", marginTop: 7 },
+  stateTitle: { fontSize: 23, fontWeight: "800", textAlign: "center" },
+  stateBody: { fontSize: 14, textAlign: "center", marginTop: 7, maxWidth: 460 },
   stateButton: {
     marginTop: 22,
     borderRadius: 100,
@@ -564,5 +909,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   stateButtonText: { fontSize: 13, fontWeight: "800" },
-  footer: { textAlign: "center", fontSize: 12, marginTop: 40 },
+  attributionFooter: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    flexWrap: "wrap",
+    marginTop: 40,
+  },
+  footerText: { fontSize: 12 },
 });
