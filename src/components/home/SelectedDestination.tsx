@@ -8,6 +8,7 @@ type Props = {
   colors: HomeColors;
   onChange: () => void;
   onClear: () => void;
+  onExplore?: () => void;
 };
 
 export function SelectedDestination({
@@ -15,6 +16,7 @@ export function SelectedDestination({
   colors,
   onChange,
   onClear,
+  onExplore,
 }: Props) {
   if (!destination) {
     return null;
@@ -53,6 +55,19 @@ export function SelectedDestination({
       </View>
 
       <View style={styles.actions}>
+        {onExplore && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Explore ${destination.name}`}
+            onPress={onExplore}
+            style={[styles.button, { backgroundColor: colors.accent }]}
+          >
+            <Text style={[styles.buttonLabel, { color: colors.background }]}>
+              Explore {destination.name} →
+            </Text>
+          </Pressable>
+        )}
+
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Change destination"
@@ -132,6 +147,7 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },
