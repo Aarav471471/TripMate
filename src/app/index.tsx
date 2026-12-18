@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import { useRouter } from "expo-router";
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,14 +13,27 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PlaceCard } from "@/components/places/PlaceCard";
+import { DestinationSearch } from "@/components/home/DestinationSearch";
+import { DestinationSuggestions } from "@/components/home/DestinationSuggestions";
 import { QuickAction } from "@/components/home/QuickAction";
+import { RecentDestinations } from "@/components/home/RecentDestinations";
 import { RecentTrips } from "@/components/home/RecentTrips";
+import { SelectedDestination } from "@/components/home/SelectedDestination";
 import { homeTheme } from "@/components/home/theme";
-import {
-  mockHomeTrips,
-  searchDestinations,
-} from "@/data/mockDestinations";
+import { mockDestinations, mockHomeTrips } from "@/data/mockDestinations";
 import { useThemeMode } from "@/context/theme-mode";
+import {
+  clearRecentDestinations,
+  clearSelectedDestination,
+  setSelectedDestination,
+  useRecentDestinations,
+  useSelectedDestination,
+} from "@/features/destinations/selectedDestination";
+import {
+  MIN_SEARCH_LENGTH,
+  useDestinationSearch,
+} from "@/features/destinations/useDestinationSearch";
+import type { Destination } from "@/types/destination";
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -28,14 +42,28 @@ export default function HomeScreen() {
   const { colorMode, toggleColorMode } = useThemeMode();
   const colors = homeTheme[colorMode];
 
-  const [query, setQuery] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const search = useDestinationSearch();
+  const selectedDestination = useSelectedDestination();
+  const recentDestinations = useRecentDestinations();
   const [showSampleTrips, setShowSampleTrips] = useState(true);
 
-  const destinations = useMemo(
-    () => searchDestinations(query),
-    [query]
-  );
+  const isLiveSearchActive = search.trimmedQuery.length >= MIN_SEARCH_LENGTH;
+
+  const handleSelectDestination = (destination: Destination) => {
+    setSelectedDestination(destination);
+    search.clear();
+    Keyboard.dismiss();
+  };
+
+  const handleChangeDestination = () => {
+    search.clear();
+    searchInputRef.current?.focus();
+  };
+
+  const handleClearDestination = () => {
+    clearSelectedDestination();
+  };
 
   const isWide = width >= 850;
 
@@ -164,46 +192,46 @@ export default function HomeScreen() {
             and make every journey memorable.
           </Text>
 
-          <View
-            style={[
-              styles.search,
-              {
-                backgroundColor: colors.surface,
-                borderColor: searchFocused
-                  ? colors.accent
-                  : colors.border,
-              },
-            ]}
-          >
-            <Text style={{ fontSize: 25, color: colors.accent }}>
-              ⌕
-            </Text>
+          <DestinationSearch
+            query={search.query}
+            onChangeQuery={search.setQuery}
+            onClear={search.clear}
+            loading={search.loading}
+            showMinLengthHint={search.status === "too-short"}
+            colors={colors}
+            inputRef={searchInputRef}
+          />
 
-            <TextInput
-              accessibilityLabel="Search destinations"
-              placeholder="Search destinations..."
-              placeholderTextColor={colors.muted}
-              value={query}
-              onChangeText={setQuery}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
-              style={[styles.input, { color: colors.ink }]}
-              returnKeyType="search"
-            />
+          <DestinationSuggestions
+            status={search.status}
+            trimmedQuery={search.trimmedQuery}
+            results={search.results}
+            error={search.error}
+            colors={colors}
+            isDark={colorMode === "dark"}
+            onSelect={handleSelectDestination}
+            onRetry={search.retry}
+            onClear={search.clear}
+          />
 
-            {query.length > 0 && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-                onPress={() => setQuery("")}
-                hitSlop={10}
-              >
-                <Text style={{ color: colors.accent, fontSize: 23 }}>
-                  ×
-                </Text>
-              </Pressable>
-            )}
-          </View>
+          {!isLiveSearchActive && (
+            <>
+              <SelectedDestination
+                destination={selectedDestination}
+                colors={colors}
+                onChange={handleChangeDestination}
+                onClear={handleClearDestination}
+              />
+
+              <RecentDestinations
+                destinations={recentDestinations}
+                selectedId={selectedDestination?.id}
+                colors={colors}
+                onSelect={handleSelectDestination}
+                onClear={clearRecentDestinations}
+              />
+            </>
+          )}
         </View>
 
         {/* Quick actions */}
@@ -251,86 +279,53 @@ export default function HomeScreen() {
 
         {/* Popular destinations */}
 
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text
-              style={[
-                styles.sectionTitle,
-                { color: colors.ink, flex: 1 },
-              ]}
-            >
-              {query.trim() ? "Search results" : "Popular destinations"}
+        {!isLiveSearchActive && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  { color: colors.ink, flex: 1 },
+                ]}
+              >
+                Popular destinations
+              </Text>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push("/explore")}
+              >
+                <Text
+                  style={{ color: colors.accent, fontWeight: "700" }}
+                >
+                  Explore all →
+                </Text>
+              </Pressable>
+            </View>
+
+            <Text style={{ color: colors.muted }}>
+              {mockDestinations.length} sample destinations to discover
             </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push("/explore")}
-            >
-              <Text
-                style={{ color: colors.accent, fontWeight: "700" }}
-              >
-                Explore all →
-              </Text>
-            </Pressable>
-          </View>
-
-          <Text style={{ color: colors.muted }}>
-            {destinations.length} sample destinations to discover
-          </Text>
-
-          {destinations.length > 0 ? (
             <View style={styles.cardGrid}>
-              {destinations.map((destination, index) => (
+              {mockDestinations.map((destination, index) => (
                 <PlaceCard
                   key={destination.id}
                   place={destination}
                   colors={colors}
                   width={cardWidth}
                   index={index}
-                  onOpen={(id) => router.push({
-                        pathname: "/place/[id]",
-                        params: { id },
-                      })}
+                  onOpen={(id) =>
+                    router.push({
+                      pathname: "/place/[id]",
+                      params: { id },
+                    })
+                  }
                 />
               ))}
             </View>
-          ) : (
-            <View
-              style={[
-                styles.empty,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Text style={{ color: colors.accent, fontSize: 32 }}>
-                ⌕
-              </Text>
-
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-                No destinations found
-              </Text>
-
-              <Text style={{ color: colors.muted }}>
-                Try another name, location or category.
-              </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setQuery("")}
-                style={[
-                  styles.smallButton,
-                  { backgroundColor: colors.pale },
-                ]}
-              >
-                <Text style={{ color: colors.accent, fontWeight: "700" }}>
-                  Clear search
-                </Text>
-              </Pressable>
-            </View>
-          )}
-        </View>
+          </View>
+        )}
 
         {/* Recent trips */}
 
@@ -461,22 +456,6 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     maxWidth: 580,
   },
-  search: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1.5,
-    borderRadius: 16,
-    minHeight: 60,
-    paddingHorizontal: 17,
-    gap: 12,
-    maxWidth: 720,
-    marginTop: 8,
-  },
-  input: {
-    flex: 1,
-    fontSize: 16,
-    paddingVertical: 15,
-  },
   section: {
     gap: 14,
   },
@@ -494,13 +473,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 16,
-  },
-  empty: {
-    borderRadius: 20,
-    borderWidth: 1,
-    alignItems: "center",
-    padding: 24,
-    gap: 14,
   },
   smallButton: {
     paddingHorizontal: 14,
