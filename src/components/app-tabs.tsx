@@ -1,19 +1,52 @@
-
 import { NativeTabs } from 'expo-router/native-tabs';
+
 import { useThemeMode } from '@/context/theme-mode';
 
-import { Colors } from '@/constants/theme';
+const navPalette = {
+  light: {
+    surface: '#FFFFFF',
+    muted: '#5E716B',
+    border: '#E3EAE5',
+    accent: '#157367',
+    pale: '#EAF4EF',
+  },
+  dark: {
+    surface: '#1C2B28',
+    muted: '#A9BAB3',
+    border: '#344640',
+    accent: '#8ED5BD',
+    pale: '#294139',
+  },
+} as const;
 
 export default function AppTabs() {
   const { colorMode } = useThemeMode();
-  const colors = Colors[colorMode];
+  const palette = navPalette[colorMode];
 
   return (
     <NativeTabs
-      backgroundColor={colors.background}
-      indicatorColor={colors.backgroundElement}
+      backgroundColor={palette.surface}
+      indicatorColor={palette.pale}
+      tintColor={palette.accent}
+      shadowColor={palette.border}
+      rippleColor={palette.pale}
+      labelVisibilityMode="labeled"
+      disableTransparentOnScrollEdge
+      iconColor={{
+        default: palette.muted,
+        selected: palette.accent,
+      }}
       labelStyle={{
-        selected: { color: colors.text },
+        default: {
+          color: palette.muted,
+          fontSize: 11,
+          fontWeight: '500',
+        },
+        selected: {
+          color: palette.accent,
+          fontSize: 11,
+          fontWeight: '700',
+        },
       }}
     >
       <NativeTabs.Trigger name="index">
